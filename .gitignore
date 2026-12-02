@@ -1,0 +1,5 @@
+fenrir/
+work/
+*.img
+__pycache__/
+*.pyc

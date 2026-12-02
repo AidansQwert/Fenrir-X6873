@@ -1,0 +1,79 @@
+name: Patch Fenrir for X6873
+
+on:
+  workflow_dispatch:
+    inputs:
+      lk_url:
+        description: Direct raw URL to a stock lk image
+        required: true
+        type: string
+      partition_size:
+        description: Expected lk partition size in bytes (0 = input size)
+        required: false
+        default: "8388608"
+        type: string
+      output_name:
+        description: Output image filename
+        required: false
+        default: lk-fenrir.img
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "git+https://github.com/R0rt1z2/liblk" pyasn1
+
+      - name: Clone Fenrir
+        run: git clone --depth 1 https://github.com/RapliVx/fenrir.git fenrir
+
+      - name: Download lk image
+        env:
+          LK_URL: ${{ inputs.lk_url }}
+        run: |
+          mkdir -p work
+          url="$LK_URL"
+          case "$url" in
+            https://github.com/*/blob/*)
+              url=$(printf '%s' "$url" | sed -e 's#https://github.com/#https://raw.githubusercontent.com/#' -e 's#/blob/#/#')
+              ;;
+          esac
+          curl -fL --retry 3 --retry-delay 2 "$url" -o work/lk-input.img
+          ls -l work/lk-input.img
+          python3 - <<'PY'
+          from pathlib import Path
+          data = Path("work/lk-input.img").read_bytes()
+          if len(data) < 512:
+              raise SystemExit("Downloaded file is too small (%d bytes); check lk_url" % len(data))
+          if b"<html" in data[:512].lower():
+              raise SystemExit("Downloaded file looks like HTML; use a raw URL")
+          PY
+
+      - name: Run Fenrir
+        run: |
+          python3 scripts/fenrir_patch.py \
+            work/lk-input.img \
+            "work/${{ inputs.output_name }}" \
+            config/x6873.json \
+            "${{ inputs.partition_size }}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lk-fenrir-${{ github.run_id }}
+          path: work/${{ inputs.output_name }}
+          if-no-files-found: error
