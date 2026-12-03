@@ -10,7 +10,7 @@ This repo only patches Fenrir on the stock `lk` image. To patch Fastboot (Power 
   - `sec_get_vfy_policy`
   - `bypass_security_control`
   - `spoof_lock_state`
-  - `force_green_state_a` / `force_green_state_b`
+  - `force_green_state` (slot A/B auto-detect)
   - `spoof_sboot_state`
   - `dont_relock_seccfg`
 - `scripts/fenrir_patch.py` — runs Fenrir, then trims trailing zeros to partition size.

@@ -1,7 +1,58 @@
 #!/usr/bin/env python3
 
+import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+
+def hex_to_bytes(value: str) -> bytes:
+    value = value.replace(" ", "").replace("0x", "")
+    if len(value) % 2:
+        value = "0" + value
+    return bytes.fromhex(value)
+
+
+def expand_alternatives(config: dict, image_data: bytes) -> dict:
+    """Expand 'patch_any' stages into only the variants present in the image.
+
+    This keeps configs working with stock Fenrir, which has no 'patch_any' type.
+    """
+    stages = config.get("stages", {})
+    expanded = {}
+
+    for name, stage in stages.items():
+        if stage.get("type") != "patch_any":
+            expanded[name] = stage
+            continue
+
+        matched = [
+            variant
+            for variant in stage.get("variants", [])
+            if variant.get("pattern") and hex_to_bytes(variant["pattern"]) in image_data
+        ]
+
+        if not matched:
+            print("Warning: no variant matched for patch '%s'" % name)
+            continue
+
+        for index, variant in enumerate(matched):
+            variant_name = variant.get("name", "variant%d" % index)
+            stage_name = name if len(matched) == 1 else "%s_%s" % (name, variant_name)
+            expanded[stage_name] = {
+                "type": "patch",
+                "pattern": variant["pattern"],
+                "replacement": variant["replacement"],
+                "match_mode": stage.get("match_mode", "all"),
+                "description": "%s (%s)" % (stage.get("description", name), variant_name),
+            }
+            if "partition" in stage:
+                expanded[stage_name]["partition"] = stage["partition"]
+
+    config = dict(config)
+    config["stages"] = expanded
+    return config
 
 
 def main() -> int:
@@ -32,7 +83,19 @@ def main() -> int:
         payload_dir="fenrir/payload/build",
         device_name="X6873",
     )
-    injector.load_config(str(config_path))
+
+    config = json.loads(config_path.read_text())
+    config = expand_alternatives(config, input_path.read_bytes())
+
+    expanded_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(config, handle)
+            expanded_path = handle.name
+        injector.load_config(expanded_path)
+    finally:
+        if expanded_path is not None:
+            os.unlink(expanded_path)
 
     if not injector.inject_all_stages():
         print("error: Fenrir did not apply any patch", file=sys.stderr)
